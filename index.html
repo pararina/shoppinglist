@@ -63,7 +63,8 @@ h1{font-family:var(--serif);font-weight:600;font-size:26px;letter-spacing:.04em;
 .item{display:flex;align-items:center;gap:14px;padding:16px 2px;border-bottom:1px solid var(--line)}
 .check{flex:none;width:28px;height:28px;border-radius:50%;border:1.5px solid #B9BDB8;display:grid;place-items:center;
   color:transparent;transition:.18s}
-.check:hover,.check:active{border-color:var(--accent);background:var(--accent);color:#fff}
+.check:active{border-color:var(--accent);background:var(--accent);color:#fff}
+@media (hover:hover){.check:hover{border-color:var(--accent);background:var(--accent);color:#fff}}
 .item-body{flex:1;min-width:0}
 .item-name{font-weight:500;font-size:15.5px;line-height:1.45;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item-meta{font-size:12px;color:var(--muted);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -73,6 +74,15 @@ h1{font-family:var(--serif);font-weight:600;font-size:26px;letter-spacing:.04em;
 .more{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--muted);margin-right:-6px}
 .more:active{background:var(--accent-soft)}
 
+/* かごに入れた */
+.item.in-cart .item-name{text-decoration:line-through;color:var(--muted)}
+.item.in-cart .item-meta{opacity:.7}
+.item.in-cart .mono{opacity:.5}
+.item.in-cart .check{background:var(--accent);border-color:var(--accent);color:#fff}
+.rec{flex:none;padding:5px 12px;border-radius:999px;border:1px solid var(--accent);color:var(--accent);font-size:12px;font-weight:500}
+.rec:active{background:var(--accent-soft)}
+/* 期限が3日以内（超過含む） */
+.item.urgent{background:var(--clay-soft);margin:0 -10px;padding-left:10px;padding-right:10px;border-radius:12px;border-bottom-color:transparent}  
 .state{text-align:center;padding:60px 12px}
 .state h3{font-family:var(--serif);font-size:18px;font-weight:600;letter-spacing:.06em;margin-bottom:8px}
 .state p{font-size:13px;color:var(--muted);line-height:1.8;word-break:break-all}
@@ -300,8 +310,9 @@ h1{font-family:var(--serif);font-weight:600;font-size:26px;letter-spacing:.04em;
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="archive-name">
     <div class="grab"></div>
     <h3 class="sheet-title" id="archive-name"></h3>
+    <p class="sheet-sub">金額・数量は空のままでも、「買った」記録だけ残してリストから外せます。</p>
     <div class="cheapest" id="archive-cheapest"></div>
-    <div class="field"><label for="archive-price">購入金額（合計）</label>
+    <div class="field"><label for="archive-price">購入金額（合計・任意）</label>
       <div class="price-input"><span>¥</span><input type="number" id="archive-price" inputmode="numeric" min="0" placeholder="0"></div></div>
     <div class="row2">
       <div class="field"><label>金額の種類</label>
@@ -431,7 +442,7 @@ function placeKey(p) { return norm(p) || NONE; }
 
 // ---------- 商品・単位まわり ----------
 function productMaster(name) { const k = norm(name); return masters.products.find(p => norm(p.name) === k) || null; }
-function historyOf(name) { const k = norm(name); return historyData.filter(h => norm(h.name) === k); }
+function historyOf(name) { const k = norm(name); return historyData.filter(h => norm(h.name) === k && h.price > 0); }
 function latestEntry(entries) {
   let best = null;
   entries.forEach(e => { if (!best || (e.date || '') >= (best.date || '')) best = e; });
@@ -685,27 +696,32 @@ function renderList() {
   const visible = visibleItems();
   if (placeFilter === 'all') $('list-title').textContent = 'いま買うもの';
   else $('list-title').textContent = placeFilter === NONE ? '場所が未定のもの' : `${String(visible[0].place).trim()}で買うもの`;
-  $('list-count').textContent = shoppingList.length ? `${visible.length} 件` : '';
+  const cartN = visible.filter(i => i.inCart).length;
+  $('list-count').textContent = shoppingList.length ? (cartN ? `${visible.length} 件 ・ かご ${cartN}` : `${visible.length} 件`) : '';
   if (!shoppingList.length) {
     ul.innerHTML = '<li class="state"><h3>リストは空です</h3><p>買いたいものを、ひとつずつ。</p></li>';
     return;
   }
   const key = i => (i.date ? parseDate(i.date).getTime() : 8.64e15);
-  const sorted = [...visible].sort((a, b) => key(a) - key(b));
+  // かごに入れたものは下へ。それ以外は期日が近い順
+  const sorted = [...visible].sort((a, b) => (Number(!!a.inCart) - Number(!!b.inCart)) || (key(a) - key(b)));
   ul.innerHTML = sorted.map(item => {
     let dueHtml = '';
+    let urgent = false;
     if (item.date) {
       const d = daysUntil(item.date);
       const soon = d <= 3;
+      urgent = soon && !item.inCart;
       const label = d < 0 ? `${-d}日超過` : d === 0 ? '今日まで' : d === 1 ? '明日まで' : d <= 7 ? `あと${d}日` : fmtDate(item.date);
       dueHtml = ` ・ <span class="due${soon ? ' soon' : ''}">${esc(label)}</span>`;
     }
-    return `<li class="item" data-id="${esc(item.id)}">
-      <button class="check" data-act="archive" aria-label="${esc(item.name)}を買った">${ICON_CHECK}</button>
+    return `<li class="item${item.inCart ? ' in-cart' : ''}${urgent ? ' urgent' : ''}" data-id="${esc(item.id)}">
+      <button class="check" data-act="cart" aria-pressed="${!!item.inCart}" aria-label="${esc(item.name)}をかごに入れた">${ICON_CHECK}</button>
       <div class="item-body">
         <p class="item-name">${esc(item.name)}</p>
         <p class="item-meta">${esc(item.place || '場所は未定')}${dueHtml}</p>
       </div>
+      ${item.inCart ? '<button class="rec" data-act="archive">記録</button>' : ''}
       ${mono(item.user)}
       <button class="more" data-act="menu" aria-label="メニュー">${ICON_DOTS}</button>
     </li>`;
@@ -839,37 +855,58 @@ function updateArchivePreview() {
 async function executeArchive() {
   if (!archiveTarget) return;
   const price = Number($('archive-price').value);
-  if (!(price > 0)) { toast('金額を入力してください', true); $('archive-price').focus(); return; }
   const qty = Number($('archive-qty').value);
-  if (!(qty > 0)) { toast('数量を入力してください', true); $('archive-qty').focus(); return; }
+  const hasPrice = price > 0; // 金額が空なら「買った」記録だけ残す
+  if (hasPrice && !(qty > 0)) { toast('金額を入れるときは、数量も入れてください（単価の計算に使います）', true); $('archive-qty').focus(); return; }
   const unit = segValue('unit-seg');
-  const final = finalPriceOf(price, segValue('tax-type-seg'), segValue('tax-rate-seg'));
-  const up = final / qty * UNIT_BASE[unit];
+  const final = hasPrice ? finalPriceOf(price, segValue('tax-type-seg'), segValue('tax-rate-seg')) : 0;
+  const up = hasPrice ? final / qty * UNIT_BASE[unit] : 0;
   const prev = archiveCheapest;
   const payload = {
     id: archiveTarget.id,
     name: archiveTarget.name,
     place: $('archive-place').value.trim(),
     user: archiveTarget.user,
-    price: final,
+    price: hasPrice ? final : '',
     taxType: 'in', // 税計算は画面側で済ませ、税込の合計金額を送る
     taxRate: '1.10',
-    quantity: qty,
-    unit,
+    quantity: hasPrice ? qty : '',
+    unit: hasPrice ? unit : '',
     archiveDate: $('archive-date').value || todayStr()
   };
   closeSheet('sheet-archive');
   try {
     await withLoading('記録しています', async () => { await fetchAPI('archiveItem', payload); await loadData(); });
-    toast(prev && up < prev.up - 0.005 ? `過去最安値を更新しました  ${fmtUP(up)}${perLabel(unit)}` : '購入を記録しました');
+    toast(hasPrice && prev && up < prev.up - 0.005 ? `過去最安値を更新しました  ${fmtUP(up)}${perLabel(unit)}` : '購入を記録しました');
   } catch (e) { showError('記録できませんでした', e); }
 }
 
+// ---------- かご ----------
+const cartPending = new Set();
+async function toggleCart(id) {
+  const it = findItem(id);
+  if (!it || cartPending.has(id)) return;
+  const next = !it.inCart;
+  it.inCart = next;
+  renderList(); // 先に画面を更新（店内で通信待ちさせない）
+  cartPending.add(id);
+  try {
+    await fetchAPI('setCart', { id, inCart: next });
+  } catch (e) {
+    const cur = findItem(id); // 再読み込みで別オブジェクトになっていることがあるので探し直す
+    if (cur) cur.inCart = !next;
+    renderList();
+    showError('かごの状態を保存できませんでした', e);
+  } finally {
+    cartPending.delete(id);
+  }
+}
+  
 // ---------- 価格タブ ----------
 function groupHistory() {
   const map = new Map();
   [...historyData].sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach(h => {
-    const k = norm(h.name); if (!k) return;
+    const k = norm(h.name); if (!k || !(h.price > 0)) return; // 金額なしの記録は価格タブに出さない
     if (!map.has(k)) map.set(k, { key: k, name: h.name, entries: [] });
     const g = map.get(k); g.entries.push(h); g.name = h.name;
   });
@@ -1020,11 +1057,12 @@ async function handleReceiptUpload(ev) {
 }
 function guessMatch(receiptName, used) {
   const r = norm(receiptName);
-  return shoppingList.find(s => {
+  const cands = shoppingList.filter(s => {
     if (used.has(String(s.id))) return false;
     const n = norm(s.name);
     return n.length >= 2 && r.length >= 2 && (r.includes(n) || n.includes(r));
-  }) || null;
+  });
+  return cands.find(s => s.inCart) || cands[0] || null;
 }
 const RECEIPT_NEW = '__new__'; // 「リスト以外として記録」
 let receiptCombos = [];
@@ -1184,6 +1222,7 @@ function init() {
   $('shopping-items').addEventListener('click', e => {
     const btn = e.target.closest('[data-act]'); if (!btn) return;
     const li = btn.closest('.item'); if (!li) return;
+    if (btn.dataset.act === 'cart') toggleCart(li.dataset.id);
     if (btn.dataset.act === 'archive') openArchiveSheet(li.dataset.id);
     if (btn.dataset.act === 'menu') openMenuSheet(li.dataset.id);
   });
